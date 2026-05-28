@@ -1,17 +1,13 @@
 <?php
-
 /**
  * See LICENSE.md file for further details.
  */
-
 declare(strict_types=1);
-
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Tree;
 use Fisharebest\Webtrees\View;
 use LilaElephant\Webtrees\Topola\Configuration;
-
 /** @var Configuration $configuration */
 /** @var string $title */
 /** @var string $moduleName */
@@ -20,22 +16,101 @@ use LilaElephant\Webtrees\Topola\Configuration;
 /** @var array $chartParams */
 /** @var string $javascript */
 /** @var string $ajaxUrl */
-
 ?>
-
 <div id="page-topola">
     <h2 class="wt-page-title"><?= $title ?></h2>
 
-    <iframe
-        id="topolaFrame"
-        style="width: 100%; height: 800px;"
-        src="https://pewu.github.io/topola-viewer/#/view?indi=<?= $individual->xref(); ?>&utm_source=webtrees&embedded=true">
-    </iframe>
+    <div id="topola-toolbar" style="
+        display: flex;
+        justify-content: flex-end;
+        align-items: center;
+        padding: 4px 0;
+        margin-bottom: 4px;
+    ">
+        <button
+            id="topola-fullscreen-btn"
+            onclick="topolaToggleFullscreen()"
+            title="Fullscreen"
+            style="
+                display: inline-flex;
+                align-items: center;
+                gap: 6px;
+                padding: 5px 12px;
+                background: #f8f9fa;
+                color: #333;
+                border: 1px solid #ced4da;
+                border-radius: 5px;
+                cursor: pointer;
+                font-size: 14px;
+                line-height: 1;
+                transition: background 0.15s;
+            "
+            onmouseover="this.style.background='#e2e6ea'"
+            onmouseout="this.style.background='#f8f9fa'"
+        >
+            <span id="topola-fs-icon" style="font-size:18px; line-height:1;">⛶</span>
+            <span id="topola-fs-label">Vollbild</span>
+        </button>
+    </div>
+
+    <div id="topola-wrapper">
+        <iframe
+            id="topolaFrame"
+            allowfullscreen
+            style="width: 100%; height: 800px; display: block; border: none;"
+            src="https://pewu.github.io/topola-viewer/#/view?indi=<?= $individual->xref(); ?>&utm_source=webtrees&embedded=true">
+        </iframe>
+    </div>
 </div>
 
 <?php View::push('javascript'); ?>
 <script>
     var GEDCOM_URL = '<?= $ajaxUrl; ?>';
+
+    function topolaToggleFullscreen() {
+        var wrapper = document.getElementById('topola-wrapper');
+        var frame   = document.getElementById('topolaFrame');
+
+        if (!document.fullscreenElement) {
+            wrapper.requestFullscreen().catch(function (err) {
+                console.warn('Fullscreen nicht möglich:', err);
+            });
+        } else {
+            document.exitFullscreen();
+        }
+    }
+
+    document.addEventListener('fullscreenchange', function () {
+        var frame  = document.getElementById('topolaFrame');
+        var icon   = document.getElementById('topola-fs-icon');
+        var label  = document.getElementById('topola-fs-label');
+        var btn    = document.getElementById('topola-fullscreen-btn');
+
+        if (document.fullscreenElement) {
+            frame.style.height = '100vh';
+            icon.textContent   = '✕';
+            label.textContent  = 'Vollbild beenden';
+            // Button im Vollbild oben rechts über dem iframe positionieren
+            btn.style.position = 'fixed';
+            btn.style.top      = '12px';
+            btn.style.right    = '12px';
+            btn.style.zIndex   = '9999';
+            btn.style.background = 'rgba(0,0,0,0.6)';
+            btn.style.color    = '#fff';
+            btn.style.border   = '1px solid rgba(255,255,255,0.3)';
+        } else {
+            frame.style.height = '800px';
+            icon.textContent   = '⛶';
+            label.textContent  = 'Vollbild';
+            btn.style.position = '';
+            btn.style.top      = '';
+            btn.style.right    = '';
+            btn.style.zIndex   = '';
+            btn.style.background = '#f8f9fa';
+            btn.style.color    = '#333';
+            btn.style.border   = '1px solid #ced4da';
+        }
+    });
 </script>
 <script src="<?= e($javascript) ?>"></script>
 <?php View::endpush(); ?>
