@@ -27,6 +27,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
 use Fisharebest\Webtrees\Services\GedcomExportService;
+use Fisharebest\Webtrees\Tree;
 
 /**
  * Topola module class.
@@ -212,13 +213,84 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
         Auth::checkIndividualAccess($individual, false, true);
         Auth::checkComponentAccess($this, 'chart', $tree, $user);
 
-        $stream = fopen('php://output', 'w');
         $service = Registry::container()->get(GedcomExportService::class);
-        $output = $service->export($tree, false, 'UTF-8', Auth::accessLevel($tree), 'CRLF');
-        stream_copy_to_stream($output, $stream);
-        return response(
-            $this->getGedcomRoute($individual)
-            );
+        $output  = $service->export($tree, false, 'UTF-8', Auth::accessLevel($tree), 'CRLF');
+        $gedcom  = stream_get_contents($output);
+        $gedcom  = $this->addMediaUrls($gedcom, $tree);
+
+        return response($gedcom, 200, ['content-type' => 'text/plain; charset=UTF-8']);
+    }
+
+    /**
+     * Replace plain media file names with small inline (data:) thumbnails. The
+     * viewer runs in a frame on another site, so it cannot send the webtrees
+     * login cookie when fetching picture URLs. (v4: only media linked directly to individuals; v5: not media of type document.)
+     */
+    private function addMediaUrls(string $gedcom, Tree $tree): string
+    {
+        // Only people's own pictures are shown in the chart, so only media linked
+        // directly to an individual (level 1 OBJE on an INDI record) get a thumbnail.
+        // Media linked only from source citations (record images, transcripts) are
+        // left alone; making thumbnails for hundreds of those made the chart very slow.
+        $wanted = [];
+        if (preg_match_all('/^0 @[^@]+@ INDI\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m', $gedcom, $indis)) {
+            foreach ($indis[0] as $indi) {
+                if (preg_match_all('/^1 OBJE @([^@]+)@/m', $indi, $links)) {
+                    foreach ($links[1] as $id) {
+                        $wanted[$id] = true;
+                    }
+                }
+            }
+        }
+
+        $result = preg_replace_callback(
+            '/^0 @([^@]+)@ OBJE\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m',
+            function (array $m) use ($tree, $wanted): string {
+                if (!isset($wanted[$m[1]])) {
+                    return $m[0];
+                }
+
+                $media = Registry::mediaFactory()->make($m[1], $tree);
+
+                if ($media === null) {
+                    return $m[0];
+                }
+
+                $block = $m[0];
+
+                foreach ($media->mediaFiles() as $file) {
+                    if (!$file->isImage()) {
+                        continue;
+                    }
+
+                    // v5: record images (media type "document", e.g. census pages or
+                    // ScotlandsPeople registers) are not portraits, so skip them.
+                    if (strtolower($file->type()) === 'document') {
+                        continue;
+                    }
+
+                    $name     = $file->filename();
+                    $response = Registry::imageFactory()->mediaFileThumbnailResponse($file, 300, 300, 'contain', false);
+                    $mime     = $response->getHeaderLine('content-type');
+
+                    if (strpos($mime, 'image/') !== 0) {
+                        continue;
+                    }
+
+                    $url = 'data:' . $mime . ';base64,' . base64_encode((string) $response->getBody());
+                    $pos = strpos($block, '1 FILE ' . $name);
+
+                    if ($pos !== false) {
+                        $block = substr_replace($block, '1 FILE ' . $url, $pos, strlen('1 FILE ' . $name));
+                    }
+                }
+
+                return $block;
+            },
+            $gedcom
+        );
+
+        return $result ?? $gedcom;
     }
 
     /**
