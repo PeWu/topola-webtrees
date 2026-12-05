@@ -224,13 +224,32 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
     /**
      * Replace plain media file names with small inline (data:) thumbnails. The
      * viewer runs in a frame on another site, so it cannot send the webtrees
-     * login cookie when fetching picture URLs.
+     * login cookie when fetching picture URLs. (v4: only media linked directly to individuals; v5: not media of type document.)
      */
     private function addMediaUrls(string $gedcom, Tree $tree): string
     {
+        // Only people's own pictures are shown in the chart, so only media linked
+        // directly to an individual (level 1 OBJE on an INDI record) get a thumbnail.
+        // Media linked only from source citations (record images, transcripts) are
+        // left alone; making thumbnails for hundreds of those made the chart very slow.
+        $wanted = [];
+        if (preg_match_all('/^0 @[^@]+@ INDI\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m', $gedcom, $indis)) {
+            foreach ($indis[0] as $indi) {
+                if (preg_match_all('/^1 OBJE @([^@]+)@/m', $indi, $links)) {
+                    foreach ($links[1] as $id) {
+                        $wanted[$id] = true;
+                    }
+                }
+            }
+        }
+
         $result = preg_replace_callback(
             '/^0 @([^@]+)@ OBJE\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m',
-            function (array $m) use ($tree): string {
+            function (array $m) use ($tree, $wanted): string {
+                if (!isset($wanted[$m[1]])) {
+                    return $m[0];
+                }
+
                 $media = Registry::mediaFactory()->make($m[1], $tree);
 
                 if ($media === null) {
@@ -241,6 +260,12 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
 
                 foreach ($media->mediaFiles() as $file) {
                     if (!$file->isImage()) {
+                        continue;
+                    }
+
+                    // v5: record images (media type "document", e.g. census pages or
+                    // ScotlandsPeople registers) are not portraits, so skip them.
+                    if (strtolower($file->type()) === 'document') {
                         continue;
                     }
 
