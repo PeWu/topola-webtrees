@@ -1,0 +1,221 @@
+0 HEAD
+1 SOUR topola-webtrees-dev
+1 GEDC
+2 VERS 5.5.1
+2 FORM LINEAGE-LINKED
+1 CHAR UTF-8
+0 @I1@ INDI
+1 NAME Alice /Smith/
+2 GIVN Alice
+2 SURN Smith
+1 SEX F
+1 BIRT
+2 DATE 21 APR 1967
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F1@
+1 FAMS @F4@
+1 OBJE @M1@
+1 OBJE @M3@
+0 @I2@ INDI
+1 NAME Robert /Smith/
+2 GIVN Robert
+2 SURN Smith
+1 SEX M
+1 BIRT
+2 DATE 14 MAY 1938
+2 PLAC Boston, Massachusetts, USA
+1 DEAT
+2 DATE 10 DEC 2015
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F2@
+1 FAMS @F1@
+1 OBJE @M2@
+0 @I3@ INDI
+1 NAME Helen /Johnson/
+2 GIVN Helen
+2 SURN Johnson
+1 SEX F
+1 BIRT
+2 DATE 27 NOV 1940
+2 PLAC Cleveland, Ohio, USA
+1 FAMC @F3@
+1 FAMS @F1@
+0 @I4@ INDI
+1 NAME Henry /Smith/
+2 GIVN Henry
+2 SURN Smith
+1 SEX M
+1 BIRT
+2 DATE 12 MAR 1910
+2 PLAC Boston, Massachusetts, USA
+1 DEAT
+2 DATE 04 NOV 1988
+2 PLAC Boston, Massachusetts, USA
+1 FAMS @F2@
+0 @I5@ INDI
+1 NAME Clara /Miller/
+2 GIVN Clara
+2 SURN Miller
+1 SEX F
+1 BIRT
+2 DATE 25 JUL 1912
+2 PLAC Providence, Rhode Island, USA
+1 DEAT
+2 DATE 19 FEB 1995
+2 PLAC Boston, Massachusetts, USA
+1 FAMS @F2@
+0 @I6@ INDI
+1 NAME Arthur /Johnson/
+2 GIVN Arthur
+2 SURN Johnson
+1 SEX M
+1 BIRT
+2 DATE 03 SEP 1914
+2 PLAC Pittsburgh, Pennsylvania, USA
+1 DEAT
+2 DATE 11 JAN 1990
+2 PLAC Cleveland, Ohio, USA
+1 FAMS @F3@
+0 @I7@ INDI
+1 NAME Eleanor /Davis/
+2 GIVN Eleanor
+2 SURN Davis
+1 SEX F
+1 BIRT
+2 DATE 18 APR 1916
+2 PLAC Buffalo, New York, USA
+1 DEAT
+2 DATE 30 AUG 2001
+2 PLAC Cleveland, Ohio, USA
+1 FAMS @F3@
+0 @I8@ INDI
+1 NAME Margaret /Smith/
+2 GIVN Margaret
+2 SURN Smith
+1 SEX F
+1 BIRT
+2 DATE 09 OCT 1941
+2 PLAC Boston, Massachusetts, USA
+1 FAMC @F2@
+0 @I9@ INDI
+1 NAME Thomas /Johnson/
+2 GIVN Thomas
+2 SURN Johnson
+1 SEX M
+1 BIRT
+2 DATE 06 FEB 1944
+2 PLAC Cleveland, Ohio, USA
+1 DEAT
+2 DATE 15 MAY 2018
+2 PLAC Columbus, Ohio, USA
+1 FAMC @F3@
+0 @I10@ INDI
+1 NAME James /Smith/
+2 GIVN James
+2 SURN Smith
+1 SEX M
+1 BIRT
+2 DATE 15 NOV 1970
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F1@
+1 FAMS @F5@
+0 @I11@ INDI
+1 NAME David /Brown/
+2 GIVN David
+2 SURN Brown
+1 SEX M
+1 BIRT
+2 DATE 08 AUG 1965
+2 PLAC Madison, Wisconsin, USA
+1 FAMS @F4@
+0 @I12@ INDI
+1 NAME Sarah /Wilson/
+2 GIVN Sarah
+2 SURN Wilson
+1 SEX F
+1 BIRT
+2 DATE 03 MAR 1972
+2 PLAC Milwaukee, Wisconsin, USA
+1 FAMS @F5@
+0 @I13@ INDI
+1 NAME Emma /Brown/
+2 GIVN Emma
+2 SURN Brown
+1 SEX F
+1 BIRT
+2 DATE 19 MAY 1995
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F4@
+0 @I14@ INDI
+1 NAME Lucas /Brown/
+2 GIVN Lucas
+2 SURN Brown
+1 SEX M
+1 BIRT
+2 DATE 02 DEC 1998
+2 PLAC Chicago, Illinois, USA
+1 FAMC @F4@
+0 @I15@ INDI
+1 NAME Sophie /Smith/
+2 GIVN Sophie
+2 SURN Smith
+1 SEX F
+1 BIRT
+2 DATE 28 JAN 2001
+2 PLAC Seattle, Washington, USA
+1 FAMC @F5@
+0 @F1@ FAM
+1 HUSB @I2@
+1 WIFE @I3@
+1 MARR
+2 DATE 18 JUL 1964
+2 PLAC Cleveland, Ohio, USA
+1 CHIL @I1@
+1 CHIL @I10@
+0 @F2@ FAM
+1 HUSB @I4@
+1 WIFE @I5@
+1 MARR
+2 DATE 15 JUN 1934
+2 PLAC Boston, Massachusetts, USA
+1 CHIL @I2@
+1 CHIL @I8@
+0 @F3@ FAM
+1 HUSB @I6@
+1 WIFE @I7@
+1 MARR
+2 DATE 22 AUG 1938
+2 PLAC Cleveland, Ohio, USA
+1 CHIL @I3@
+1 CHIL @I9@
+0 @F4@ FAM
+1 HUSB @I11@
+1 WIFE @I1@
+1 MARR
+2 DATE 12 SEP 1992
+2 PLAC Chicago, Illinois, USA
+1 CHIL @I13@
+1 CHIL @I14@
+0 @F5@ FAM
+1 HUSB @I10@
+1 WIFE @I12@
+1 MARR
+2 DATE 07 JUN 1997
+2 PLAC Milwaukee, Wisconsin, USA
+1 CHIL @I15@
+0 @M1@ OBJE
+1 FILE alice.jpg
+2 FORM jpg
+3 TYPE photo
+2 TITL Alice Smith
+0 @M2@ OBJE
+1 FILE robert.jpg
+2 FORM jpg
+3 TYPE photo
+2 TITL Robert Smith
+0 @M3@ OBJE
+1 FILE census.jpg
+2 FORM jpg
+3 TYPE document
+2 TITL 1970 Census Record
+0 TRLR

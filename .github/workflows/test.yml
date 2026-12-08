@@ -1,0 +1,39 @@
+name: E2E Tests
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+  schedule:
+    # Weekly run to catch breaking changes in newly released webtrees versions
+    - cron: '0 6 * * 1'
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: webtrees 2.2.6 (pinned)
+            webtrees_version: '2.2.6'
+          - name: webtrees latest
+            webtrees_version: 'latest'
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run Playwright E2E tests
+        run: ./tests/run.sh "${{ matrix.webtrees_version }}"
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-results-${{ matrix.webtrees_version }}
+          path: tests/test-results
+          if-no-files-found: ignore

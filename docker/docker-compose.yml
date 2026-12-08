@@ -1,0 +1,41 @@
+services:
+  webtrees:
+    image: nathanvaughn/webtrees:${WEBTREES_VERSION:-2.2.6}
+    entrypoint: ["python3", "/docker/entrypoint.py"]
+    ports:
+      - "${PORT:-8080}:80"
+    environment:
+      BASE_URL: ${BASE_URL:-http://localhost:8080}
+      HTTPS: "FALSE"
+      HTTPS_REDIRECT: "FALSE"
+      PRETTY_URLS: "TRUE"
+      DB_TYPE: sqlite
+      DB_NAME: webtrees
+      WT_USER: admin
+      WT_NAME: Admin User
+      WT_PASS: admin123
+      WT_EMAIL: admin@example.com
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python3",
+          "-c",
+          "import os, sys, urllib.request; sys.exit(0 if os.path.isfile('/var/www/webtrees/data/.topola_bootstrapped') and urllib.request.urlopen('http://127.0.0.1/tree/sample/topola/I1', timeout=3).status == 200 else 1)",
+        ]
+      interval: 2s
+      timeout: 5s
+      retries: 45
+      start_period: 5s
+    volumes:
+      - webtrees_data:/var/www/webtrees/data
+      - ./entrypoint.py:/docker/entrypoint.py:ro
+      - ./sample.ged:/docker/sample.ged:ro
+      - ./media:/docker/media:ro
+      # Mount the addon directly into modules_v4/ for live editing
+      - ../module.php:/var/www/webtrees/modules_v4/topola-webtrees/module.php:ro
+      - ../src:/var/www/webtrees/modules_v4/topola-webtrees/src:ro
+      - ../resources:/var/www/webtrees/modules_v4/topola-webtrees/resources:ro
+
+volumes:
+  webtrees_data:
