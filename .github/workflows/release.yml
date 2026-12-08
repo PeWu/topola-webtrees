@@ -1,0 +1,44 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - '[0-9]*.[0-9]*.[0-9]*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify tag and module version
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ ! "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Error: tag '${VERSION}' must use X.Y.Z format (no leading 'v')."
+            exit 1
+          fi
+
+          MODULE_VERSION=$(sed -n "s/^[[:space:]]*public const CUSTOM_VERSION = '\([^']*\)';/\1/p" src/Module.php)
+          if [[ "${MODULE_VERSION}" != "${VERSION}" ]]; then
+            echo "Error: src/Module.php CUSTOM_VERSION ('${MODULE_VERSION}') does not match tag ('${VERSION}')."
+            exit 1
+          fi
+
+      - name: Build release archive
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          git archive --format=zip --prefix=topola/ -o "topola-webtrees-${VERSION}.zip" HEAD
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          gh release create "${VERSION}" "topola-webtrees-${VERSION}.zip" \
+            --title "${VERSION}" \
+            --generate-notes
