@@ -1,0 +1,22 @@
+services:
+  webtrees:
+    ports: !reset []
+    environment:
+      BASE_URL: http://webtrees
+
+  tests:
+    image: topola-webtrees-tests:local
+    build:
+      context: ../tests
+    user: "${TEST_UID:-0}:${TEST_GID:-0}"
+    depends_on:
+      webtrees:
+        condition: service_healthy
+    environment:
+      HOME: /tmp
+      BASE_URL: http://webtrees
+      WEBTREES_VERSION: ${WEBTREES_VERSION:-2.2.6}
+    volumes:
+      - ../tests/playwright.config.js:/tests/playwright.config.js:ro
+      - ../tests/e2e:/tests/e2e:ro
+      - ../tests/test-results:/artifacts
