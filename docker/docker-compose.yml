@@ -21,7 +21,7 @@ services:
           "CMD",
           "python3",
           "-c",
-          "import os, sys, urllib.request; sys.exit(0 if os.path.isfile('/var/www/webtrees/data/.topola_bootstrapped') and urllib.request.urlopen('http://127.0.0.1/tree/sample/topola/I1', timeout=3).status == 200 else 1)",
+          "import os, sys, urllib.request; sys.exit(0 if os.path.isfile('/var/www/webtrees/data/.topola_bootstrapped') and urllib.request.urlopen(urllib.request.Request('http://127.0.0.1/tree/sample/topola/I1', headers={'Cookie': 'x=y'}), timeout=3).status == 200 else 1)",
         ]
       interval: 2s
       timeout: 5s

@@ -1,6 +1,62 @@
 // @ts-check
 const { test, expect } = require('@playwright/test');
 
+const ADMIN_USER = 'admin';
+const ADMIN_PASS = 'admin123';
+
+/** Extract a top-level GEDCOM record block by type and xref. */
+function getRecord(gedcom, type, xref) {
+  const match = gedcom.match(
+    new RegExp(`^0 @${xref}@ ${type}\\r?\\n(?:[1-9][^\\r\\n]*\\r?\\n?)*`, 'm')
+  );
+  return match ? match[0] : '';
+}
+
+/** Create a browser context logged in as the webtrees admin user. */
+async function createAdminContext(browser) {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  await page.goto('/login');
+  await page.fill('input[name="username"]', ADMIN_USER);
+  await page.fill('input[name="password"]', ADMIN_PASS);
+  await Promise.all([
+    page.waitForNavigation(),
+    page.locator('form:has(input[name="username"]) button[type="submit"]').click(),
+  ]);
+  await expect(page.getByRole('link', { name: 'Sign out' })).toBeVisible();
+  return { context, page };
+}
+
+/** Update privacy settings on the sample tree via the admin privacy form. */
+async function setTreePrivacy(adminPage, { hideLivePeople, showPrivateRelationships }) {
+  await adminPage.goto('/tree/sample/privacy');
+  if (hideLivePeople !== undefined) {
+    await adminPage.selectOption('select[name="HIDE_LIVE_PEOPLE"]', hideLivePeople);
+  }
+  if (showPrivateRelationships !== undefined) {
+    await adminPage.selectOption('select[name="SHOW_PRIVATE_RELATIONSHIPS"]', showPrivateRelationships);
+  }
+  await Promise.all([
+    adminPage.waitForNavigation(),
+    adminPage.locator('form:has(select[name="HIDE_LIVE_PEOPLE"]) button[type="submit"]').click(),
+  ]);
+}
+
+/** Update Topola chart module access level on the sample tree via /admin/charts. */
+async function setTopolaChartAccess(adminPage, accessLevel) {
+  await adminPage.goto('/admin/charts');
+  await adminPage.locator('[data-bs-target="#access-level-_topola-webtrees_"]').click();
+  const modal = adminPage.locator('#access-level-_topola-webtrees_');
+  await expect(modal).toBeVisible();
+  await modal.locator('select[name^="access-_topola-webtrees_-"]').selectOption(accessLevel);
+  await modal.locator('button[data-bs-dismiss="modal"]').first().click();
+  await expect(modal).toBeHidden();
+  await Promise.all([
+    adminPage.waitForNavigation(),
+    adminPage.locator('form:has(#access-level-_topola-webtrees_) button[type="submit"]').click(),
+  ]);
+}
+
 test.describe('topola-webtrees addon', () => {
   test('registers chart link in the webtrees Charts menu', async ({ page }) => {
     await page.goto('/tree/sample');
@@ -12,7 +68,9 @@ test.describe('topola-webtrees addon', () => {
   });
 
   test('exports valid GEDCOM with inline portrait thumbnails and skips documents', async ({ request }) => {
-    const response = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I1');
+    const response = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I1', {
+      headers: { Cookie: 'x=y' },
+    });
     expect(response.status()).toBe(200);
     expect(response.headers()['content-type']).toContain('text/plain');
 
@@ -26,22 +84,14 @@ test.describe('topola-webtrees addon', () => {
     expect(gedcom).toContain('1 NAME Alice /Smith/');
     expect(gedcom).toContain('1 NAME Robert /Smith/');
 
-    // Helper to extract a top-level GEDCOM record block by xref
-    const getRecord = (xref) => {
-      const match = gedcom.match(
-        new RegExp(`^0 @${xref}@ OBJE\\r?\\n(?:[1-9][^\\r\\n]*\\r?\\n?)*`, 'm')
-      );
-      return match ? match[0] : '';
-    };
-
     // Portraits (TYPE photo) attached directly to individuals are inlined as data: URIs
-    const m1 = getRecord('M1');
-    const m2 = getRecord('M2');
+    const m1 = getRecord(gedcom, 'OBJE', 'M1');
+    const m2 = getRecord(gedcom, 'OBJE', 'M2');
     expect(m1).toMatch(/^1 FILE data:image\/jpeg;base64,[A-Za-z0-9+/=]+/m);
     expect(m2).toMatch(/^1 FILE data:image\/jpeg;base64,[A-Za-z0-9+/=]+/m);
 
     // Document-type media (TYPE document) is NOT inlined as a portrait thumbnail
-    const m3 = getRecord('M3');
+    const m3 = getRecord(gedcom, 'OBJE', 'M3');
     expect(m3).toContain('1 FILE census.jpg');
     expect(m3).not.toContain('data:image/');
   });
@@ -113,5 +163,139 @@ test.describe('topola-webtrees addon', () => {
     expect(dataUris.length).toBeGreaterThanOrEqual(2);
 
     expect(pageErrors).toEqual([]);
+  });
+});
+
+test.describe('privacy and access control', () => {
+  test('blocks robot requests on both chart page and GEDCOM export', async ({ playwright }) => {
+    // Use fresh cookie-less contexts: requests without cookies and with few headers
+    // are flagged as robots by webtrees BadBotBlocker.
+    const chartCtx = await playwright.request.newContext();
+    try {
+      const chartRes = await chartCtx.get('/tree/sample/topola/I1');
+      expect(chartRes.status()).toBe(406);
+    } finally {
+      await chartCtx.dispose();
+    }
+
+    const gedcomCtx = await playwright.request.newContext();
+    try {
+      const gedcomRes = await gedcomCtx.get('/module/_topola-webtrees_/gedcom/sample?xref=I1');
+      expect(gedcomRes.status()).toBe(406);
+    } finally {
+      await gedcomCtx.dispose();
+    }
+  });
+
+  test('applies image watermark setting to inline thumbnails for visitors', async ({ browser, request }) => {
+    // Webtrees defaults SHOW_NO_WATERMARK to PRIV_USER (1): visitors get watermarked thumbnails, admins do not
+    const visitorRes = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I2', {
+      headers: { Cookie: 'x=y' },
+    });
+    expect(visitorRes.status()).toBe(200);
+    const visitorM2 = getRecord(await visitorRes.text(), 'OBJE', 'M2');
+    const visitorUri = visitorM2.match(/^1 FILE (data:image\/jpeg;base64,[A-Za-z0-9+/=]+)/m)?.[1];
+    expect(visitorUri).toBeTruthy();
+
+    const { context: adminContext } = await createAdminContext(browser);
+    try {
+      const adminRes = await adminContext.request.get('/module/_topola-webtrees_/gedcom/sample?xref=I2');
+      expect(adminRes.status()).toBe(200);
+      const adminM2 = getRecord(await adminRes.text(), 'OBJE', 'M2');
+      const adminUri = adminM2.match(/^1 FILE (data:image\/jpeg;base64,[A-Za-z0-9+/=]+)/m)?.[1];
+      expect(adminUri).toBeTruthy();
+
+      expect(visitorUri).not.toBe(adminUri);
+    } finally {
+      await adminContext.close();
+    }
+  });
+
+  test('hides living individuals and their media from visitors when HIDE_LIVE_PEOPLE is enabled', async ({ browser, request }) => {
+    const { context: adminContext, page: adminPage } = await createAdminContext(browser);
+    try {
+      // 1. Default SHOW_PRIVATE_RELATIONSHIPS=1 with HIDE_LIVE_PEOPLE=1:
+      // Chart page on living I1 is reachable without leaking Alice's name, and GEDCOM strips all living records.
+      await setTreePrivacy(adminPage, { hideLivePeople: '1', showPrivateRelationships: '1' });
+
+      const visitorChartI1 = await request.get('/tree/sample/topola/I1', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(visitorChartI1.status()).toBe(200);
+      expect(await visitorChartI1.text()).not.toContain('Alice');
+
+      const visitorGedcomI2 = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I2', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(visitorGedcomI2.status()).toBe(200);
+      const visitorGedcom = await visitorGedcomI2.text();
+
+      // Deceased individuals and Robert's portrait are present
+      expect(visitorGedcom).toContain('1 NAME Robert /Smith/');
+      expect(visitorGedcom).toContain('1 NAME Henry /Smith/');
+      expect(getRecord(visitorGedcom, 'OBJE', 'M2')).toMatch(/^1 FILE data:image\/jpeg;base64,/m);
+
+      // Living individuals, their families, and Alice's portrait are stripped
+      expect(visitorGedcom).not.toContain('Alice /Smith/');
+      expect(visitorGedcom).not.toContain('Helen /Johnson/');
+      expect(visitorGedcom).not.toContain('Emma /Brown/');
+      expect(getRecord(visitorGedcom, 'INDI', 'I1')).toBe('');
+      expect(getRecord(visitorGedcom, 'FAM', 'F1')).toBe('');
+      expect(getRecord(visitorGedcom, 'OBJE', 'M1')).toBe('');
+
+      // 2. With SHOW_PRIVATE_RELATIONSHIPS=0, direct access to living I1 returns 403
+      await setTreePrivacy(adminPage, { hideLivePeople: '1', showPrivateRelationships: '0' });
+
+      const deniedChartI1 = await request.get('/tree/sample/topola/I1', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(deniedChartI1.status()).toBe(403);
+
+      const deniedGedcomI1 = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I1', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(deniedGedcomI1.status()).toBe(403);
+
+      // Authenticated admin still sees all living and deceased records
+      const adminGedcomI1 = await adminContext.request.get('/module/_topola-webtrees_/gedcom/sample?xref=I1');
+      expect(adminGedcomI1.status()).toBe(200);
+      const adminGedcom = await adminGedcomI1.text();
+      expect(adminGedcom).toContain('1 NAME Alice /Smith/');
+      expect(adminGedcom).toContain('1 NAME Robert /Smith/');
+      expect(getRecord(adminGedcom, 'OBJE', 'M1')).toMatch(/^1 FILE data:image\/jpeg;base64,/m);
+    } finally {
+      await setTreePrivacy(adminPage, { hideLivePeople: '0', showPrivateRelationships: '1' });
+      await adminContext.close();
+    }
+  });
+
+  test('enforces module chart access level configured in Control Panel', async ({ browser, request }) => {
+    const { context: adminContext, page: adminPage } = await createAdminContext(browser);
+    try {
+      // Restrict Topola chart to members only (Auth::PRIV_USER = 1)
+      await setTopolaChartAccess(adminPage, '1');
+
+      // Visitor is denied even on a public deceased individual
+      const visitorChart = await request.get('/tree/sample/topola/I2', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(visitorChart.status()).toBe(403);
+
+      const visitorGedcom = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I2', {
+        headers: { Cookie: 'x=y' },
+      });
+      expect(visitorGedcom.status()).toBe(403);
+
+      // Authenticated admin retains access
+      const adminChart = await adminContext.request.get('/tree/sample/topola/I2');
+      expect(adminChart.status()).toBe(200);
+
+      const adminGedcom = await adminContext.request.get('/module/_topola-webtrees_/gedcom/sample?xref=I2');
+      expect(adminGedcom.status()).toBe(200);
+    } finally {
+      // Restore visitor access (Auth::PRIV_PRIVATE = 2)
+      await setTopolaChartAccess(adminPage, '2');
+      await adminContext.close();
+    }
   });
 });

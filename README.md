@@ -4,7 +4,11 @@ Webtrees addon that shows an interactive tree view based on the [Topola Genealog
 
 See the [Topola Genealogy Viewer](https://pewu.github.io/topola-viewer) for examples what the visualizations look like.
 
-Please note that the addon currently does not respect privacy restrictions and always displays displays all data, i.e. always shows data for living individuals.
+## Privacy
+
+This addon respects webtrees privacy settings—including hiding living individuals, record/fact restrictions, module chart access levels, photo watermarks, and robot blocking—by exporting a privatized GEDCOM matching the current user's access level.
+
+The Topola Viewer application is loaded in an iframe from `https://pewu.github.io/topola-viewer`, while all genealogy data is transferred locally inside the user's browser and is never uploaded to an external server.
 
 ## Installation
 
