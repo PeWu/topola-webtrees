@@ -12,7 +12,9 @@ use Aura\Router\RouterContainer;
 use Exception;
 use Fig\Http\Message\RequestMethodInterface;
 use Fisharebest\Webtrees\Auth;
-use Fisharebest\Webtrees\Exceptions\IndividualNotFoundException;
+use Fisharebest\Webtrees\Contracts\UserInterface;
+use Fisharebest\Webtrees\Http\Exceptions\HttpNotFoundException;
+use Fisharebest\Webtrees\Http\Middleware\AuthNotRobot;
 use Fisharebest\Webtrees\I18N;
 use Fisharebest\Webtrees\Individual;
 use Fisharebest\Webtrees\Module\AbstractModule;
@@ -20,14 +22,14 @@ use Fisharebest\Webtrees\Module\ModuleChartInterface;
 use Fisharebest\Webtrees\Module\ModuleCustomInterface;
 use Fisharebest\Webtrees\Module\ModuleThemeInterface;
 use Fisharebest\Webtrees\Registry;
+use Fisharebest\Webtrees\Services\GedcomExportService;
+use Fisharebest\Webtrees\Tree;
 use Fisharebest\Webtrees\View;
 use LilaElephant\Webtrees\Topola\Traits\ModuleChartTrait;
 use LilaElephant\Webtrees\Topola\Traits\ModuleCustomTrait;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
 use Psr\Http\Server\RequestHandlerInterface;
-use Fisharebest\Webtrees\Services\GedcomExportService;
-use Fisharebest\Webtrees\Tree;
 
 /**
  * Topola module class.
@@ -86,7 +88,8 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
 
         $routerContainer->getMap()
             ->get(self::ROUTE_DEFAULT, self::ROUTE_DEFAULT_URL, $this)
-            ->allows(RequestMethodInterface::METHOD_POST);
+            ->allows(RequestMethodInterface::METHOD_POST)
+            ->extras(['middleware' => [AuthNotRobot::class]]);
 
         $this->theme = Registry::container()->get(ModuleThemeInterface::class);
 
@@ -133,14 +136,15 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
      */
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
-        $tree       = $request->getAttribute('tree');
-        $user       = $request->getAttribute('user');
-        $xref       = $request->getAttribute('xref');
-        $individual = Registry::individualFactory()->make($xref, $tree);
+        $tree = $request->getAttribute('tree');
+        $user = $request->getAttribute('user');
+        $xref = $request->getAttribute('xref');
 
-        if ($individual === null) {
-            throw new IndividualNotFoundException();
+        if (!$tree instanceof Tree || !$user instanceof UserInterface) {
+            throw new HttpNotFoundException();
         }
+
+        Auth::checkComponentAccess($this, ModuleChartInterface::class, $tree, $user);
 
         // Convert POST requests into GET requests for pretty URLs.
         // This also updates the name above the form, which wont get updated if only a POST request is used
@@ -153,8 +157,8 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
             ]));
         }
 
-        Auth::checkIndividualAccess($individual, false, true);
-        Auth::checkComponentAccess($this, 'chart', $tree, $user);
+        $individual = Registry::individualFactory()->make($xref, $tree);
+        $individual = Auth::checkIndividualAccess($individual, false, true);
 
         $ajaxUrl = route('module', [
             'module' => $this->name(),
@@ -205,18 +209,55 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
      */
     public function getGedcomAction(ServerRequestInterface $request): ResponseInterface
     {
-        $tree         = $request->getAttribute('tree');
-        $user         = $request->getAttribute('user');
-        $xref         = $request->getQueryParams()['xref'];
-        $individual   = Registry::individualFactory()->make($xref, $tree);
+        /** @var AuthNotRobot $authNotRobot */
+        $authNotRobot = Registry::container()->get(AuthNotRobot::class);
+        $handler      = fn (ServerRequestInterface $req): ResponseInterface => $this->exportGedcom($req);
+
+        return $authNotRobot->process($request, new class ($handler) implements RequestHandlerInterface {
+            /** @var callable(ServerRequestInterface): ResponseInterface */
+            private $handler;
+
+            public function __construct(callable $handler)
+            {
+                $this->handler = $handler;
+            }
+
+            public function handle(ServerRequestInterface $request): ResponseInterface
+            {
+                return ($this->handler)($request);
+            }
+        });
+    }
+
+    /**
+     * Export privatized GEDCOM data for the current user.
+     *
+     * @param ServerRequestInterface $request The current HTTP request
+     *
+     * @return ResponseInterface
+     *
+     * @throws Exception
+     */
+    private function exportGedcom(ServerRequestInterface $request): ResponseInterface
+    {
+        $tree = $request->getAttribute('tree');
+        $user = $request->getAttribute('user');
+
+        if (!$tree instanceof Tree || !$user instanceof UserInterface) {
+            throw new HttpNotFoundException();
+        }
+
+        Auth::checkComponentAccess($this, ModuleChartInterface::class, $tree, $user);
+
+        $xref       = (string) ($request->getQueryParams()['xref'] ?? '');
+        $individual = Registry::individualFactory()->make($xref, $tree);
 
         Auth::checkIndividualAccess($individual, false, true);
-        Auth::checkComponentAccess($this, 'chart', $tree, $user);
 
         $service = Registry::container()->get(GedcomExportService::class);
-        $output  = $service->export($tree, false, 'UTF-8', Auth::accessLevel($tree), 'CRLF');
+        $output  = $service->export($tree, false, 'UTF-8', Auth::accessLevel($tree, $user), 'CRLF');
         $gedcom  = stream_get_contents($output);
-        $gedcom  = $this->addMediaUrls($gedcom, $tree);
+        $gedcom  = $this->addMediaUrls($gedcom, $tree, $user);
 
         return response($gedcom, 200, ['content-type' => 'text/plain; charset=UTF-8']);
     }
@@ -226,7 +267,7 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
      * viewer runs in a frame on another site, so it cannot send the webtrees
      * login cookie when fetching picture URLs. (v4: only media linked directly to individuals; v5: not media of type document.)
      */
-    private function addMediaUrls(string $gedcom, Tree $tree): string
+    private function addMediaUrls(string $gedcom, Tree $tree, UserInterface $user): string
     {
         // Only people's own pictures are shown in the chart, so only media linked
         // directly to an individual (level 1 OBJE on an INDI record) get a thumbnail.
@@ -243,16 +284,18 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
             }
         }
 
+        $imageFactory = Registry::imageFactory();
+
         $result = preg_replace_callback(
             '/^0 @([^@]+)@ OBJE\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m',
-            function (array $m) use ($tree, $wanted): string {
+            function (array $m) use ($tree, $user, $wanted, $imageFactory): string {
                 if (!isset($wanted[$m[1]])) {
                     return $m[0];
                 }
 
                 $media = Registry::mediaFactory()->make($m[1], $tree);
 
-                if ($media === null) {
+                if ($media === null || !$media->canShow()) {
                     return $m[0];
                 }
 
@@ -269,9 +312,10 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
                         continue;
                     }
 
-                    $name     = $file->filename();
-                    $response = Registry::imageFactory()->mediaFileThumbnailResponse($file, 300, 300, 'contain', false);
-                    $mime     = $response->getHeaderLine('content-type');
+                    $name         = $file->filename();
+                    $addWatermark = $imageFactory->thumbnailNeedsWatermark($file, $user);
+                    $response     = $imageFactory->mediaFileThumbnailResponse($file, 300, 300, 'contain', $addWatermark);
+                    $mime         = $response->getHeaderLine('content-type');
 
                     if (strpos($mime, 'image/') !== 0) {
                         continue;
