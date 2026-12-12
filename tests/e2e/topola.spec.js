@@ -67,7 +67,7 @@ test.describe('topola-webtrees addon', () => {
     await expect(chartLink.first()).toContainText('Interactive tree (Topola)');
   });
 
-  test('exports valid GEDCOM with inline portrait thumbnails and skips documents', async ({ request }) => {
+  test('exports valid GEDCOM with inline portrait thumbnails and strips local non-portrait media', async ({ request }) => {
     const response = await request.get('/module/_topola-webtrees_/gedcom/sample?xref=I1', {
       headers: { Cookie: 'x=y' },
     });
@@ -79,6 +79,8 @@ test.describe('topola-webtrees addon', () => {
     expect(gedcom).not.toContain('Output already started');
     expect(gedcom.trimStart().startsWith('0 HEAD')).toBe(true);
     expect(gedcom.trimEnd().endsWith('0 TRLR')).toBe(true);
+    // Header FILE tag is preserved
+    expect(gedcom).toMatch(/^1 FILE sample\.ged\r?$/m);
 
     // Sample individuals are present
     expect(gedcom).toContain('1 NAME Alice /Smith/');
@@ -88,12 +90,59 @@ test.describe('topola-webtrees addon', () => {
     const m1 = getRecord(gedcom, 'OBJE', 'M1');
     const m2 = getRecord(gedcom, 'OBJE', 'M2');
     expect(m1).toMatch(/^1 FILE data:image\/jpeg;base64,[A-Za-z0-9+/=]+/m);
+    expect(m1).toContain('2 TITL Alice Smith');
+    // Multi-file OBJE (M1): sibling document FILE and its subordinate tags are stripped
+    expect(m1).not.toContain('alice_notes.pdf');
+    expect(m1).not.toContain('Private Notes');
     expect(m2).toMatch(/^1 FILE data:image\/jpeg;base64,[A-Za-z0-9+/=]+/m);
 
-    // Document-type media (TYPE document) is NOT inlined as a portrait thumbnail
-    const m3 = getRecord(gedcom, 'OBJE', 'M3');
-    expect(m3).toContain('1 FILE census.jpg');
-    expect(m3).not.toContain('data:image/');
+    // Document-type media (M3) is stripped along with its OBJE link on I1
+    expect(getRecord(gedcom, 'OBJE', 'M3')).toBe('');
+    expect(getRecord(gedcom, 'INDI', 'I1')).not.toContain('1 OBJE @M3@');
+
+    // Subfolder media attached to events/sources (M4) is stripped along with all links
+    expect(getRecord(gedcom, 'OBJE', 'M4')).toBe('');
+    expect(getRecord(gedcom, 'INDI', 'I2')).not.toContain('2 OBJE @M4@');
+    expect(getRecord(gedcom, 'SOUR', 'S1')).not.toContain('1 OBJE @M4@');
+
+    // Missing portrait file (M5) is stripped (no raw path and no 404 SVG placeholder)
+    expect(getRecord(gedcom, 'OBJE', 'M5')).toBe('');
+    expect(getRecord(gedcom, 'INDI', 'I2')).not.toContain('1 OBJE @M5@');
+    expect(gedcom).not.toContain('data:image/svg+xml');
+
+    // External http(s):// links (M6 document and M7 portrait) are preserved intact
+    const m6 = getRecord(gedcom, 'OBJE', 'M6');
+    expect(m6).toContain('1 FILE https://example.com/archive/robert-bio.pdf');
+    expect(m6).toContain('2 TITL External Biography');
+    expect(getRecord(gedcom, 'INDI', 'I2')).toContain('1 OBJE @M6@');
+
+    const m7 = getRecord(gedcom, 'OBJE', 'M7');
+    expect(m7).toContain('1 FILE http://example.com/portraits/henry.jpg');
+    expect(m7).toContain('2 TITL Henry External Portrait');
+    expect(getRecord(gedcom, 'INDI', 'I4')).toContain('1 OBJE @M7@');
+
+    // Global privacy invariant: no local media paths leak anywhere in the GEDCOM
+    for (const leaked of [
+      'alice.jpg',
+      'robert.jpg',
+      'census.jpg',
+      'docs/alice_notes.pdf',
+      'scans/1938/birth_cert.pdf',
+      'missing/ghost.jpg',
+    ]) {
+      expect(gedcom).not.toContain(leaked);
+    }
+
+    // Every remaining 1 FILE line inside any OBJE record is either a data:image/ URI or an http(s):// URL
+    const objeBlocks = gedcom.match(/^0 @[^@]+@ OBJE\r?\n(?:[1-9][^\r\n]*\r?\n?)*/gm) || [];
+    expect(objeBlocks.length).toBeGreaterThanOrEqual(4);
+    for (const block of objeBlocks) {
+      const fileLines = block.match(/^1 FILE [^\r\n]*/gm) || [];
+      expect(fileLines.length).toBeGreaterThan(0);
+      for (const line of fileLines) {
+        expect(line).toMatch(/^1 FILE (?:data:image\/(?!svg\+xml)|https?:\/\/)/i);
+      }
+    }
   });
 
   test('completes postMessage GEDCOM handshake with iframe', async ({ page }) => {
@@ -148,12 +197,13 @@ test.describe('topola-webtrees addon', () => {
 
     const frame = page.frameLocator('#topolaFrame');
     // Wait for Topola Viewer to render the SVG tree inside the iframe
-    await expect(frame.locator('svg')).toBeVisible({ timeout: 25_000 });
-    await expect(frame.locator('svg').first()).toContainText('Alice');
-    await expect(frame.locator('svg').first()).toContainText('Robert');
+    const chartSvg = frame.locator('#chartSvg');
+    await expect(chartSvg).toBeVisible({ timeout: 25_000 });
+    await expect(chartSvg).toContainText('Alice');
+    await expect(chartSvg).toContainText('Robert');
 
     // Verify inline portrait thumbnails rendered inside the chart SVG (supports both href and xlink:href)
-    const svgImages = frame.locator('svg image');
+    const svgImages = frame.locator('#chartSvg image');
     await expect(svgImages.first()).toBeAttached({ timeout: 15_000 });
     const dataUris = await svgImages.evaluateAll((els) =>
       els
@@ -161,6 +211,14 @@ test.describe('topola-webtrees addon', () => {
         .filter((href) => href.startsWith('data:image/'))
     );
     expect(dataUris.length).toBeGreaterThanOrEqual(2);
+
+    // Stripped local documents do not render as "File not uploaded" cards or broken relative links
+    const details = frame.locator('[data-testid="details"]');
+    await expect(details).toBeVisible();
+    await expect(details).not.toContainText('File not uploaded');
+    await expect(details).not.toContainText('1970 Census Record');
+    await expect(details).not.toContainText('alice_notes.pdf');
+    await expect(details).not.toContainText('Private Notes');
 
     expect(pageErrors).toEqual([]);
   });
