@@ -263,20 +263,22 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
     }
 
     /**
-     * Replace plain media file names with small inline (data:) thumbnails. The
-     * viewer runs in a frame on another site, so it cannot send the webtrees
-     * login cookie when fetching picture URLs. (v4: only media linked directly to individuals; v5: not media of type document.)
+     * Replace portrait media file names with small inline (data:) thumbnails, and
+     * strip all other local FILE paths (and any resulting empty OBJE records and
+     * their links) so local media filenames and folder structures are not leaked
+     * or rendered as broken links in the viewer. External http(s):// URLs are
+     * preserved.
      */
     private function addMediaUrls(string $gedcom, Tree $tree, UserInterface $user): string
     {
         // Only people's own pictures are shown in the chart, so only media linked
         // directly to an individual (level 1 OBJE on an INDI record) get a thumbnail.
         // Media linked only from source citations (record images, transcripts) are
-        // left alone; making thumbnails for hundreds of those made the chart very slow.
+        // not thumbnailed; making thumbnails for hundreds of those made the chart very slow.
         $wanted = [];
-        if (preg_match_all('/^0 @[^@]+@ INDI\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m', $gedcom, $indis)) {
+        if (preg_match_all('/^0 @[^@]+@ INDI[ \t]*(?:\r?\n(?:[1-9][^\r\n]*(?:\r?\n|$))*)?/m', $gedcom, $indis)) {
             foreach ($indis[0] as $indi) {
-                if (preg_match_all('/^1 OBJE @([^@]+)@/m', $indi, $links)) {
+                if (preg_match_all('/^1[ \t]+OBJE[ \t]+@([^@]+)@[ \t]*(?=\r?\n|$)/m', $indi, $links)) {
                     foreach ($links[1] as $id) {
                         $wanted[$id] = true;
                     }
@@ -284,57 +286,298 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
             }
         }
 
+        $accessLevel  = Auth::accessLevel($tree, $user);
         $imageFactory = Registry::imageFactory();
+        $eol          = strpos($gedcom, "\r\n") !== false ? "\r\n" : "\n";
+        $removedObje  = [];
 
         $result = preg_replace_callback(
-            '/^0 @([^@]+)@ OBJE\r?\n(?:[1-9][^\r\n]*\r?\n?)*/m',
-            function (array $m) use ($tree, $user, $wanted, $imageFactory): string {
-                if (!isset($wanted[$m[1]])) {
-                    return $m[0];
-                }
-
-                $media = Registry::mediaFactory()->make($m[1], $tree);
-
-                if ($media === null || !$media->canShow()) {
-                    return $m[0];
-                }
-
+            '/^0 @([^@]+)@ OBJE[ \t]*(?:\r?\n(?:[1-9][^\r\n]*(?:\r?\n|$))*|$)/m',
+            function (array $m) use ($tree, $user, $accessLevel, $wanted, $imageFactory, $eol, &$removedObje): string {
+                $xref  = $m[1];
                 $block = $m[0];
 
-                foreach ($media->mediaFiles() as $file) {
-                    if (!$file->isImage()) {
-                        continue;
-                    }
+                $trailingEol = '';
+                if (substr($block, -2) === "\r\n") {
+                    $trailingEol = "\r\n";
+                    $block       = substr($block, 0, -2);
+                } elseif (substr($block, -1) === "\n") {
+                    $trailingEol = "\n";
+                    $block       = substr($block, 0, -1);
+                }
 
-                    // v5: record images (media type "document", e.g. census pages or
-                    // ScotlandsPeople registers) are not portraits, so skip them.
-                    if (strtolower($file->type()) === 'document') {
-                        continue;
-                    }
+                $lines = preg_split('/\r?\n/', $block);
+                if ($lines === false || $lines === []) {
+                    $removedObje[$xref] = true;
 
-                    $name         = $file->filename();
-                    $addWatermark = $imageFactory->thumbnailNeedsWatermark($file, $user);
-                    $response     = $imageFactory->mediaFileThumbnailResponse($file, 300, 300, 'contain', $addWatermark);
-                    $mime         = $response->getHeaderLine('content-type');
+                    return '';
+                }
 
-                    if (strpos($mime, 'image/') !== 0) {
-                        continue;
-                    }
+                $headerLine = array_shift($lines);
+                $subtrees   = $this->splitChildSubtrees($lines, 1);
 
-                    $url = 'data:' . $mime . ';base64,' . base64_encode((string) $response->getBody());
-                    $pos = strpos($block, '1 FILE ' . $name);
-
-                    if ($pos !== false) {
-                        $block = substr_replace($block, '1 FILE ' . $url, $pos, strlen('1 FILE ' . $name));
+                $mediaFilesByName = [];
+                if (isset($wanted[$xref])) {
+                    $media = Registry::mediaFactory()->make($xref, $tree);
+                    if ($media !== null && $media->canShow($accessLevel)) {
+                        foreach ($media->mediaFiles() as $file) {
+                            $mediaFilesByName[$file->filename()][] = $file;
+                        }
                     }
                 }
 
-                return $block;
+                $keptLines        = [];
+                $hasSurvivingFile = false;
+
+                foreach ($subtrees as $subtree) {
+                    if (!preg_match('/^1[ \t]+FILE(?: (.*)|[ \t]*)$/', $subtree[0], $fm)) {
+                        foreach ($subtree as $line) {
+                            $keptLines[] = $line;
+                        }
+                        continue;
+                    }
+
+                    [$fileRef, $nonContinuationChildren] = $this->parseFileSubtree($subtree, 1, $fm[1] ?? '');
+
+                    $matchedFile = null;
+                    if (isset($mediaFilesByName[$fileRef]) && $mediaFilesByName[$fileRef] !== []) {
+                        $matchedFile = array_shift($mediaFilesByName[$fileRef]);
+                    }
+
+                    // Preserve external http(s):// links as-is (unfolded so long URLs remain valid in topola-viewer).
+                    $trimmedRef = trim($fileRef);
+                    if (preg_match('#^https?://#i', $trimmedRef) === 1) {
+                        $keptLines[] = '1 FILE ' . $trimmedRef;
+                        foreach ($nonContinuationChildren as $childLine) {
+                            $keptLines[] = $childLine;
+                        }
+                        $hasSurvivingFile = true;
+                        continue;
+                    }
+
+                    // Replace eligible local portrait images with inline data: thumbnails.
+                    if (
+                        $matchedFile !== null
+                        && !$matchedFile->isExternal()
+                        && $matchedFile->isImage()
+                        && strtolower(trim($matchedFile->type())) !== 'document'
+                    ) {
+                        $addWatermark = $imageFactory->thumbnailNeedsWatermark($matchedFile, $user);
+                        $response     = $imageFactory->mediaFileThumbnailResponse($matchedFile, 300, 300, 'contain', $addWatermark);
+                        $mime         = $response->getHeaderLine('content-type');
+
+                        if (
+                            !$response->hasHeader('x-thumbnail-exception')
+                            && strpos($mime, 'image/') === 0
+                            && stripos($mime, 'image/svg+xml') !== 0
+                        ) {
+                            $url         = 'data:' . $mime . ';base64,' . base64_encode((string) $response->getBody());
+                            $keptLines[] = '1 FILE ' . $url;
+                            foreach ($nonContinuationChildren as $childLine) {
+                                $keptLines[] = $childLine;
+                            }
+                            $hasSurvivingFile = true;
+                            continue;
+                        }
+                    }
+
+                    // Otherwise strip this unreplaced local FILE subtree (FILE + CONC/CONT/FORM/TYPE/TITL).
+                }
+
+                if (!$hasSurvivingFile) {
+                    $removedObje[$xref] = true;
+
+                    return '';
+                }
+
+                return implode($eol, array_merge([$headerLine], $keptLines)) . $trailingEol;
             },
             $gedcom
         );
 
-        return $result ?? $gedcom;
+        $result = $result ?? $gedcom;
+
+        return $this->pruneObjeReferencesAndInlineBlocks($result, $removedObje, $eol);
+    }
+
+    /**
+     * Group consecutive GEDCOM lines into subtrees starting at the given level.
+     *
+     * @param string[] $lines
+     * @param int      $childLevel
+     *
+     * @return string[][]
+     */
+    private function splitChildSubtrees(array $lines, int $childLevel): array
+    {
+        $subtrees = [];
+        $current  = [];
+
+        foreach ($lines as $line) {
+            $level = $this->gedcomLineLevel($line);
+            if ($level === $childLevel) {
+                if ($current !== []) {
+                    $subtrees[] = $current;
+                }
+                $current = [$line];
+            } elseif ($current !== []) {
+                $current[] = $line;
+            }
+        }
+
+        if ($current !== []) {
+            $subtrees[] = $current;
+        }
+
+        return $subtrees;
+    }
+
+    /**
+     * Reconstruct a FILE tag's value across immediate CONC/CONT continuations and
+     * return the non-continuation subordinate lines (e.g. FORM, TYPE, TITL).
+     *
+     * @param string[] $subtree
+     * @param int      $fileLevel
+     * @param string   $initialValue
+     *
+     * @return array{0: string, 1: string[]}
+     */
+    private function parseFileSubtree(array $subtree, int $fileLevel, string $initialValue): array
+    {
+        $value                   = $initialValue;
+        $nonContinuationChildren = [];
+        $contLevel               = $fileLevel + 1;
+        $skipBelowLevel          = null;
+
+        for ($i = 1, $count = count($subtree); $i < $count; $i++) {
+            $line  = $subtree[$i];
+            $level = $this->gedcomLineLevel($line);
+
+            if ($skipBelowLevel !== null) {
+                if ($level !== null && $level > $skipBelowLevel) {
+                    continue;
+                }
+                $skipBelowLevel = null;
+            }
+
+            if ($level === $contLevel && preg_match('/^\d+[ \t]+(CONC|CONT)(?: (.*)|[ \t]*)$/', $line, $cm)) {
+                $chunk = $cm[2] ?? '';
+                $value .= ($cm[1] === 'CONT' ? "\n" : '') . $chunk;
+                $skipBelowLevel = $contLevel;
+                continue;
+            }
+
+            $nonContinuationChildren[] = $line;
+        }
+
+        return [$value, $nonContinuationChildren];
+    }
+
+    /**
+     * Remove links to dropped OBJE records (at any level 1+) and sanitize any
+     * inline OBJE blocks (GEDCOM 5.5.0 style without an XREF pointer).
+     *
+     * @param string              $gedcom
+     * @param array<string, bool> $removedObje
+     * @param string              $eol
+     *
+     * @return string
+     */
+    private function pruneObjeReferencesAndInlineBlocks(string $gedcom, array $removedObje, string $eol): string
+    {
+        $hasInlineObje = preg_match('/^[1-9]\d*[ \t]+OBJE(?=[ \t]|$)(?![ \t]+@[^@]+@[ \t]*(?:\r?\n|$))/m', $gedcom) === 1;
+        if ($removedObje === [] && !$hasInlineObje) {
+            return $gedcom;
+        }
+
+        $lines = preg_split('/\r?\n/', $gedcom);
+        if ($lines === false) {
+            return $gedcom;
+        }
+
+        $out   = [];
+        $count = count($lines);
+        $i     = 0;
+
+        while ($i < $count) {
+            $line = $lines[$i];
+
+            if (preg_match('/^([1-9]\d*)[ \t]+OBJE[ \t]+@([^@]+)@[ \t]*$/', $line, $om)) {
+                $objeLevel = (int) $om[1];
+                if (isset($removedObje[$om[2]])) {
+                    $i++;
+                    while ($i < $count) {
+                        $nextLevel = $this->gedcomLineLevel($lines[$i]);
+                        if ($nextLevel === null || $nextLevel <= $objeLevel) {
+                            break;
+                        }
+                        $i++;
+                    }
+                    continue;
+                }
+            } elseif (preg_match('/^([1-9]\d*)[ \t]+OBJE(?:[ \t]+.*)?$/', $line, $om)) {
+                $objeLevel   = (int) $om[1];
+                $inlineLines = [];
+                $i++;
+                while ($i < $count) {
+                    $nextLevel = $this->gedcomLineLevel($lines[$i]);
+                    if ($nextLevel === null || $nextLevel <= $objeLevel) {
+                        break;
+                    }
+                    $inlineLines[] = $lines[$i];
+                    $i++;
+                }
+
+                $fileLevel        = $objeLevel + 1;
+                $subtrees         = $this->splitChildSubtrees($inlineLines, $fileLevel);
+                $keptInlineLines  = [];
+                $hasSurvivingFile = false;
+
+                foreach ($subtrees as $subtree) {
+                    if (!preg_match('/^' . $fileLevel . '[ \t]+FILE(?: (.*)|[ \t]*)$/', $subtree[0], $fm)) {
+                        foreach ($subtree as $subLine) {
+                            $keptInlineLines[] = $subLine;
+                        }
+                        continue;
+                    }
+
+                    [$fileRef, $nonContinuationChildren] = $this->parseFileSubtree($subtree, $fileLevel, $fm[1] ?? '');
+                    $trimmedRef = trim($fileRef);
+                    if (preg_match('#^https?://#i', $trimmedRef) === 1) {
+                        $keptInlineLines[] = $fileLevel . ' FILE ' . $trimmedRef;
+                        foreach ($nonContinuationChildren as $childLine) {
+                            $keptInlineLines[] = $childLine;
+                        }
+                        $hasSurvivingFile = true;
+                    }
+                }
+
+                if ($hasSurvivingFile) {
+                    $out[] = $line;
+                    foreach ($keptInlineLines as $keptLine) {
+                        $out[] = $keptLine;
+                    }
+                }
+                continue;
+            }
+
+            $out[] = $line;
+            $i++;
+        }
+
+        return implode($eol, $out);
+    }
+
+    /**
+     * Extract the numeric GEDCOM level at the start of a line, or null if none.
+     */
+    private function gedcomLineLevel(string $line): ?int
+    {
+        if (preg_match('/^(\d+)[ \t]+/', $line, $m)) {
+            return (int) $m[1];
+        }
+
+        return null;
     }
 
     /**

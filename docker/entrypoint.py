@@ -67,12 +67,16 @@ def sync_sample_media(base) -> None:
 
     media_dest = os.path.join(base.DATA_DIR, "media")
     os.makedirs(media_dest, exist_ok=True)
-    for entry in os.listdir(MEDIA_SRC_DIR):
-        src = os.path.join(MEDIA_SRC_DIR, entry)
-        dst = os.path.join(media_dest, entry)
-        if os.path.isfile(src):
+    for root, _dirs, files in os.walk(MEDIA_SRC_DIR):
+        rel_dir = os.path.relpath(root, MEDIA_SRC_DIR)
+        dest_dir = media_dest if rel_dir == "." else os.path.join(media_dest, rel_dir)
+        os.makedirs(dest_dir, exist_ok=True)
+        for entry in files:
+            src = os.path.join(root, entry)
+            dst = os.path.join(dest_dir, entry)
             shutil.copy2(src, dst)
-            print(f"[TOPOLA_INIT] Copied sample media: {entry}", file=sys.stderr, flush=True)
+            rel_path = entry if rel_dir == "." else os.path.join(rel_dir, entry)
+            print(f"[TOPOLA_INIT] Copied sample media: {rel_path}", file=sys.stderr, flush=True)
 
 
 def bootstrap_sample_data(base) -> None:

@@ -24,12 +24,16 @@
 1 BIRT
 2 DATE 14 MAY 1938
 2 PLAC Boston, Massachusetts, USA
+2 OBJE @M4@
 1 DEAT
 2 DATE 10 DEC 2015
 2 PLAC Chicago, Illinois, USA
+2 SOUR @S1@
 1 FAMC @F2@
 1 FAMS @F1@
 1 OBJE @M2@
+1 OBJE @M5@
+1 OBJE @M6@
 0 @I3@ INDI
 1 NAME Helen /Johnson/
 2 GIVN Helen
@@ -52,6 +56,7 @@
 2 DATE 04 NOV 1988
 2 PLAC Boston, Massachusetts, USA
 1 FAMS @F2@
+1 OBJE @M7@
 0 @I5@ INDI
 1 NAME Clara /Miller/
 2 GIVN Clara
@@ -203,11 +208,18 @@
 2 DATE 07 JUN 1997
 2 PLAC Milwaukee, Wisconsin, USA
 1 CHIL @I15@
+0 @S1@ SOUR
+1 TITL Boston Vital Records
+1 OBJE @M4@
 0 @M1@ OBJE
 1 FILE alice.jpg
 2 FORM jpg
 3 TYPE photo
 2 TITL Alice Smith
+1 FILE docs/alice_notes.pdf
+2 FORM pdf
+3 TYPE document
+2 TITL Private Notes
 0 @M2@ OBJE
 1 FILE robert.jpg
 2 FORM jpg
@@ -218,4 +230,24 @@
 2 FORM jpg
 3 TYPE document
 2 TITL 1970 Census Record
+0 @M4@ OBJE
+1 FILE scans/1938/birth_cert.pdf
+2 FORM pdf
+3 TYPE document
+2 TITL 1938 Birth Certificate
+0 @M5@ OBJE
+1 FILE missing/ghost.jpg
+2 FORM jpg
+3 TYPE photo
+2 TITL Missing Portrait
+0 @M6@ OBJE
+1 FILE https://example.com/archive/robert-bio.pdf
+2 FORM pdf
+3 TYPE document
+2 TITL External Biography
+0 @M7@ OBJE
+1 FILE http://example.com/portraits/henry.jpg
+2 FORM jpg
+3 TYPE photo
+2 TITL Henry External Portrait
 0 TRLR
