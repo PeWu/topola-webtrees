@@ -8,7 +8,7 @@ services:
       BASE_URL: ${BASE_URL:-http://localhost:8080}
       HTTPS: "FALSE"
       HTTPS_REDIRECT: "FALSE"
-      PRETTY_URLS: "TRUE"
+      PRETTY_URLS: "${PRETTY_URLS:-TRUE}"
       DB_TYPE: sqlite
       DB_NAME: webtrees
       WT_USER: admin
@@ -21,7 +21,7 @@ services:
           "CMD",
           "python3",
           "-c",
-          "import os, sys, urllib.request; sys.exit(0 if os.path.isfile('/var/www/webtrees/data/.topola_bootstrapped') and urllib.request.urlopen(urllib.request.Request('http://127.0.0.1/tree/sample/topola/I1', headers={'Cookie': 'x=y'}), timeout=3).status == 200 else 1)",
+          "import os, sys, urllib.request; url = 'http://127.0.0.1/tree/sample/topola/I1' if os.environ.get('PRETTY_URLS', 'TRUE').upper() == 'TRUE' else 'http://127.0.0.1/index.php?route=%2Ftree%2Fsample%2Ftopola%2FI1'; sys.exit(0 if os.path.isfile('/var/www/webtrees/data/.topola_bootstrapped') and urllib.request.urlopen(urllib.request.Request(url, headers={'Cookie': 'x=y'}), timeout=3).status == 200 else 1)",
         ]
       interval: 2s
       timeout: 5s

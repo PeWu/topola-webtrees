@@ -3,4 +3,6 @@
 .gitignore export-ignore
 Makefile export-ignore
 docker export-ignore
+scripts export-ignore
 tests export-ignore
+topola-viewer.version export-ignore

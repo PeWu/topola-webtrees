@@ -11,29 +11,79 @@ on:
   workflow_dispatch:
 
 jobs:
+  build-viewer:
+    name: Build bundled viewer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build Topola Viewer
+        run: ./scripts/build-viewer.sh
+
+      - name: Upload bundled viewer artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bundled-viewer
+          path: resources/viewer
+          retention-days: 1
+
   e2e:
     name: ${{ matrix.name }}
+    needs: build-viewer
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - name: webtrees 2.2.6 (pinned)
+          - name: bundle / webtrees 2.2.6 (pinned)
             webtrees_version: '2.2.6'
-          - name: webtrees latest
+            viewer_mode: 'bundle'
+            pretty_urls: 'TRUE'
+          - name: bundle / webtrees 2.2.6 (ugly URLs)
+            webtrees_version: '2.2.6'
+            viewer_mode: 'bundle'
+            pretty_urls: 'FALSE'
+          - name: live / webtrees 2.2.6 (pinned)
+            webtrees_version: '2.2.6'
+            viewer_mode: 'live'
+            pretty_urls: 'TRUE'
+          - name: bundle / webtrees latest
             webtrees_version: 'latest'
+            viewer_mode: 'bundle'
+            pretty_urls: 'TRUE'
+          - name: live / webtrees latest
+            webtrees_version: 'latest'
+            viewer_mode: 'live'
+            pretty_urls: 'TRUE'
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Download bundled viewer artifact
+        if: matrix.viewer_mode == 'bundle'
+        uses: actions/download-artifact@v4
+        with:
+          name: bundled-viewer
+          path: resources/viewer
+
       - name: Run Playwright E2E tests
+        env:
+          VIEWER_MODE: ${{ matrix.viewer_mode }}
+          PRETTY_URLS: ${{ matrix.pretty_urls }}
+          SKIP_VIEWER_BUILD: '1'
         run: ./tests/run.sh "${{ matrix.webtrees_version }}"
 
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-results-${{ matrix.webtrees_version }}
+          name: playwright-results-${{ matrix.viewer_mode }}-${{ matrix.webtrees_version }}-${{ matrix.pretty_urls }}
           path: tests/test-results
           if-no-files-found: ignore

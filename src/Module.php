@@ -45,6 +45,9 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
 
     private const ROUTE_DEFAULT     = 'topola';
     private const ROUTE_DEFAULT_URL = '/tree/{tree}/topola/{xref}';
+    private const ROUTE_VIEWER      = 'topola-viewer';
+    private const ROUTE_VIEWER_URL  = '/topola-viewer/{file}';
+    private const LIVE_VIEWER_URL   = 'https://pewu.github.io/topola-viewer/';
 
     /**
      * @var string
@@ -90,6 +93,10 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
             ->get(self::ROUTE_DEFAULT, self::ROUTE_DEFAULT_URL, $this)
             ->allows(RequestMethodInterface::METHOD_POST)
             ->extras(['middleware' => [AuthNotRobot::class]]);
+
+        $routerContainer->getMap()
+            ->get(self::ROUTE_VIEWER, self::ROUTE_VIEWER_URL, new ViewerHandler($this->resourcesFolder() . 'viewer'))
+            ->tokens(['file' => '[A-Za-z0-9._/-]+']);
 
         $this->theme = Registry::container()->get(ModuleThemeInterface::class);
 
@@ -173,11 +180,32 @@ class Module extends AbstractModule implements ModuleCustomInterface, ModuleChar
                 'title'         => $this->getPageTitle($individual),
                 'moduleName'    => $this->name(),
                 'ajaxUrl'       => $ajaxUrl,
+                'viewerUrl'     => $this->getViewerUrl($individual),
                 'individual'    => $individual,
                 'tree'          => $tree,
                 'javascript'    => $this->assetUrl('js/topola.js'),
             ]
         );
+    }
+
+    /**
+     * Returns the iframe URL for either the bundled local viewer or the hosted live viewer.
+     */
+    private function getViewerUrl(Individual $individual): string
+    {
+        $bundledIndex = $this->resourcesFolder() . 'viewer/index.html';
+        $indi         = rawurlencode($individual->xref());
+
+        if (is_file($bundledIndex)) {
+            $baseUrl = route(self::ROUTE_VIEWER, [
+                'file' => 'index.html',
+                'v'    => (string) filemtime($bundledIndex),
+            ]);
+
+            return $baseUrl . '#/view?indi=' . $indi . '&embedded=true';
+        }
+
+        return self::LIVE_VIEWER_URL . '#/view?indi=' . $indi . '&utm_source=webtrees&embedded=true';
     }
 
     /**
