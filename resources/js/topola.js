@@ -1,45 +1,68 @@
-var TOPOLA_ORIGIN = 'https://pewu.github.io';
-/** Will contain the GEDCOM contents when it's fetched from webtrees. */
-var gedcom = null;
-/** Set to true when the iframe has signaled it is ready to receive data. */
-var ready = false;
+(function () {
+  /** Will contain the GEDCOM contents when it's fetched from webtrees. */
+  var gedcom = null;
+  /** Set to true when the iframe has signaled it is ready to receive data. */
+  var ready = false;
+  var frame = null;
+  var topolaOrigin = null;
 
-/**
- * Send GEDCOM file to iframe if the iframe is ready to receive data and
- * the GEDCOM to send is ready.
- */
-function maybeSendData() {
-  if (!ready || !gedcom) {
-    return;
+  /**
+   * Send GEDCOM file to iframe if the iframe is ready to receive data and
+   * the GEDCOM to send is ready.
+   */
+  function maybeSendData() {
+    if (!ready || !gedcom || !frame || !frame.contentWindow) {
+      return;
+    }
+    frame.contentWindow.postMessage({message: 'gedcom', gedcom: gedcom}, topolaOrigin);
   }
-  var frame = document.getElementById('topolaFrame');
-  frame.contentWindow.postMessage({message: 'gedcom', gedcom}, TOPOLA_ORIGIN);
-}
 
-function onMessage(message) {
-  var frame = document.getElementById('topolaFrame');
-  if (message.origin !== TOPOLA_ORIGIN || message.source !== frame.contentWindow) {
-    return;
+  function sendParentReady() {
+    if (!frame || !frame.contentWindow || !topolaOrigin) {
+      return;
+    }
+    try {
+      frame.contentWindow.postMessage({message: 'parent_ready'}, topolaOrigin);
+    } catch (e) {
+      // Ignore if iframe is still initializing.
+    }
   }
-  if (message.data && message.data.message === 'ready') {
-    ready = true;
+
+  function onMessage(message) {
+    if (!frame || message.origin !== topolaOrigin || message.source !== frame.contentWindow) {
+      return;
+    }
+    if (message.data && message.data.message === 'ready') {
+      ready = true;
+      maybeSendData();
+    }
+  }
+
+  function handleData(data) {
+    gedcom = data;
     maybeSendData();
   }
-}
 
-function handleData(data) {
-  gedcom = data;
-  maybeSendData();
-}
+  function init() {
+    frame = document.getElementById('topolaFrame');
+    if (!frame || !frame.src) {
+      return;
+    }
+    topolaOrigin = new URL(frame.src, window.location.href).origin;
 
-// Initialize in onload to ensure the iframe has been created.
-window.onload = function () {
-  var frame = document.getElementById('topolaFrame');
-  // Listen to messages from the iframe.
-  window.addEventListener('message', onMessage);
-  // Signal the iframe that we are ready to receive messages.
-  frame.contentWindow.postMessage({message: 'parent_ready'}, TOPOLA_ORIGIN);
+    // Listen to messages from the iframe.
+    window.addEventListener('message', onMessage);
+    frame.addEventListener('load', sendParentReady);
+    // Signal the iframe that we are ready to receive messages.
+    sendParentReady();
 
-  // Fetch GEDCOM data.
-  jQuery.get(GEDCOM_URL, handleData);
-};
+    // Fetch GEDCOM data.
+    jQuery.get(GEDCOM_URL, handleData);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();

@@ -1,0 +1,13 @@
+services:
+  webtrees:
+    volumes: !override
+      - webtrees_data:/var/www/webtrees/data
+      - ./entrypoint.py:/docker/entrypoint.py:ro
+      - ./sample.ged:/docker/sample.ged:ro
+      - ./media:/docker/media:ro
+      # Mount addon without resources/viewer/ to test the live (pewu.github.io) package
+      - ../module.php:/var/www/webtrees/modules_v4/topola-webtrees/module.php:ro
+      - ../src:/var/www/webtrees/modules_v4/topola-webtrees/src:ro
+      - ../resources/js:/var/www/webtrees/modules_v4/topola-webtrees/resources/js:ro
+      - ../resources/lang:/var/www/webtrees/modules_v4/topola-webtrees/resources/lang:ro
+      - ../resources/views:/var/www/webtrees/modules_v4/topola-webtrees/resources/views:ro

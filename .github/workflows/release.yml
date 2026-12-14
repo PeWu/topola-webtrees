@@ -29,16 +29,49 @@ jobs:
             exit 1
           fi
 
-      - name: Build release archive
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build bundled Topola Viewer
+        run: ./scripts/build-viewer.sh
+
+      - name: Build release archives (live and bundle)
         run: |
           VERSION="${GITHUB_REF_NAME}"
-          git archive --format=zip --prefix=topola/ -o "topola-webtrees-${VERSION}.zip" HEAD
+          LIVE_ZIP="topola-webtrees-live-${VERSION}.zip"
+          BUNDLE_ZIP="topola-webtrees-bundle-${VERSION}.zip"
+
+          # 1. Live archive (no bundled viewer; loads pewu.github.io)
+          git archive --format=zip --prefix=topola/ -o "${LIVE_ZIP}" HEAD
+
+          # 2. Standalone bundled archive (includes resources/viewer/)
+          STAGE_DIR="$(mktemp -d)"
+          trap 'rm -rf "${STAGE_DIR}"' EXIT
+          mkdir -p "${STAGE_DIR}/topola"
+          git archive HEAD | tar -x -C "${STAGE_DIR}/topola"
+          cp -R resources/viewer "${STAGE_DIR}/topola/resources/viewer"
+          (cd "${STAGE_DIR}" && zip -rq9 "${GITHUB_WORKSPACE}/${BUNDLE_ZIP}" topola)
+
+          # Verify expected archive contents
+          unzip -l "${LIVE_ZIP}" | grep -q 'topola/src/Module.php'
+          if unzip -l "${LIVE_ZIP}" | grep -q 'topola/resources/viewer/'; then
+            echo "Error: live archive unexpectedly contains resources/viewer/" >&2
+            exit 1
+          fi
+          unzip -l "${BUNDLE_ZIP}" | grep -q 'topola/resources/viewer/index.html'
+          unzip -l "${BUNDLE_ZIP}" | grep -q 'topola/resources/viewer/assets/'
+
+          ls -lh "${LIVE_ZIP}" "${BUNDLE_ZIP}"
 
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION="${GITHUB_REF_NAME}"
-          gh release create "${VERSION}" "topola-webtrees-${VERSION}.zip" \
+          gh release create "${VERSION}" \
+            "topola-webtrees-live-${VERSION}.zip" \
+            "topola-webtrees-bundle-${VERSION}.zip" \
             --title "${VERSION}" \
             --generate-notes

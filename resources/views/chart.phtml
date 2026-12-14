@@ -20,6 +20,7 @@ use LilaElephant\Webtrees\Topola\Configuration;
 /** @var array $chartParams */
 /** @var string $javascript */
 /** @var string $ajaxUrl */
+/** @var string $viewerUrl */
 
 ?>
 
@@ -29,13 +30,13 @@ use LilaElephant\Webtrees\Topola\Configuration;
     <iframe
         id="topolaFrame"
         style="width: 100%; height: 800px;"
-        src="https://pewu.github.io/topola-viewer/#/view?indi=<?= $individual->xref(); ?>&utm_source=webtrees&embedded=true">
+        src="<?= e($viewerUrl) ?>">
     </iframe>
 </div>
 
 <?php View::push('javascript'); ?>
 <script>
-    var GEDCOM_URL = '<?= $ajaxUrl; ?>';
+    var GEDCOM_URL = <?= json_encode($ajaxUrl, JSON_UNESCAPED_SLASHES) ?>;
 </script>
 <script src="<?= e($javascript) ?>"></script>
 <?php View::endpush(); ?>
