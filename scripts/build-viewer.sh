@@ -58,9 +58,10 @@ if [[ ! -f "${SRC_DIR}/dist/index.html" ]]; then
   exit 1
 fi
 
-# Sanity check: bundled viewer must not include Google Analytics or Google Fonts links
-if grep -Eiq 'googletagmanager\.com|google-analytics\.com|fonts\.googleapis\.com|fonts\.gstatic\.com' "${SRC_DIR}/dist/index.html"; then
-  echo "Error: ${SRC_DIR}/dist/index.html still references external analytics or Google Fonts!" >&2
+# Sanity check: bundled viewer must not reference external analytics or Google Fonts anywhere in dist/
+if matches=$(grep -RIilE 'googletagmanager\.com|google-analytics\.com|fonts\.googleapis\.com|fonts\.gstatic\.com|gtag/js' "${SRC_DIR}/dist"); then
+  echo "Error: ${SRC_DIR}/dist still references external analytics or Google Fonts in:" >&2
+  echo "${matches}" >&2
   exit 1
 fi
 
